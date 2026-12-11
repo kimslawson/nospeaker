@@ -30,21 +30,7 @@ One command. About a minute and a half. No speakers used.
 
 **Space** skips a part. **q** or **Ctrl-C** goes to the end.
 
-## 02 / run it
-
-`[ one line ]`
-
-```sh
-curl -fsSL a90.com/nospeaker | sh
-```
-
-Downloads the latest release to `~/.local/bin/nospeaker` and starts the show. `a90.com/nospeaker` points
-to [play.sh](play.sh) in this repo, so you can read what it runs first.
-
-`[ download ]`
-
-Grab `nospeaker.zip` from the [latest release](https://github.com/os6/nospeaker/releases/latest),
-unzip it and run `./nospeaker` in Terminal. Signed with a Developer ID and notarized by Apple.
+## 02 / build and run
 
 `[ from source ]`
 
@@ -52,7 +38,7 @@ Needs Xcode or the Command Line Tools (`xcode-select --install`). Builds one pro
 and Intel Macs.
 
 ```sh
-git clone https://github.com/os6/nospeaker
+git clone https://github.com/kimslawson/nospeaker
 cd nospeaker
 ./build.sh
 ./nospeaker
@@ -69,6 +55,26 @@ cd nospeaker
 --plain                              no visuals, plain text
 ```
 
+`[ to simulate a mechanical keyboard ]`
+
+Tired of your MacBook's mushy keyboard? Never fear, now you can simulate real honest mechanical key switches with haptics! Just press **Ctrl-C** when you get tired of it.
+
+```text
+./nospeaker --switch model-m                 click and clack while you type
+./nospeaker --switch model-m "hello there"   just hear it type a line
+
+model-f     IBM Model F      sharp buckling spring, and the spring rings after
+model-m     IBM Model M      buckling spring with a deep, plasticky clack
+box-navy    Kailh Box Navy   thick click bar that snaps on the way down and up
+mx-blue     Cherry MX Blue   light, rattly tick, then the key lands
+topre       Topre            no click, just a soft, low thock
+```
+
+If macOS asks you to allow **Input Monitoring** for your terminal app, go to
+System Settings > Privacy & Security, find the terminal app, and allow it.
+Quit and reopen the terminal afterwards. It only uses keypresses to pick the
+sound and timbre, and never saves or sends what you type.
+
 ## 04 / needs
 
 A Force Touch trackpad (built into MacBooks from 2015 on, or a Magic Trackpad 2 or newer), and macOS 12 or
@@ -77,7 +83,8 @@ later on Apple Silicon, or macOS 13 or later on Intel. Without a Force Touch tra
 ```text
 tested on
 
-MacBook Pro (Mac17,10)   M5 Max   macOS 27.2.1   everything works
+MacBook Pro (Mac17,10)         M5 Max   macOS 27.2.1   everything works
+MacBook Pro (MacBookPro18,1)   M1 Pro   macOS 15.8.3   everything works
 ```
 
 Not tested yet: Intel Macs, a Magic Trackpad, and older versions of macOS. MultitouchSupport is private, so
@@ -134,6 +141,10 @@ because the motor's strength is split fewer ways.
 It sounds robotic, and it's much easier to follow when you can read along, which is why the show types every
 line as it speaks.
 
+**The switches.** A key click is short, only a few hundredths of a second, so each one is sent to the motor as a
+vibration made of many short, fading tones: the actuation, then bottoming out, then ringing. The downstroke and
+upstroke sound different, wide keys like space sound lower, and every key has its own slight variance in pitch.
+
 **The code.** One Swift file, [nospeaker.swift](nospeaker.swift), with no dependencies.
 
 ## 06 / caveats
@@ -150,3 +161,5 @@ measured on a MacBook.
 ```
 
 Made by [Cody Collier](https://x.com/codycollier) · [a90.com](https://a90.com) · [MIT license](LICENSE)
+
+Mechanical keyboard mode by [Kim Slawson](https://x.com/OxC0FFEE) inspired by [a tweet by Antonio Ivanovski](https://x.com/antonioivski/status/2124527491025178781)
