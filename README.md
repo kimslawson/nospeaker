@@ -18,7 +18,7 @@ into a voice. It talks, sings, raps, and becomes an instrument under your finger
 
 One command. About a minute and a half. No speakers used.
 
-<!-- demo video: drag an .mp4 here in GitHub's editor -->
+[Watch the demo on X](https://x.com/codycollier/status/2124505859883716918), with the sound on.
 
 ## 01 / before you start
 
@@ -35,7 +35,7 @@ One command. About a minute and a half. No speakers used.
 `[ from source ]`
 
 Needs Xcode or the Command Line Tools (`xcode-select --install`). Builds one program for Apple Silicon
-and Intel Macs.
+and Intel Macs. Built with only the Command Line Tools, the Intel part needs macOS 13 or later.
 
 ```sh
 git clone https://github.com/kimslawson/nospeaker
@@ -53,6 +53,7 @@ cd nospeaker
 
 --dark                               white on black
 --plain                              no visuals, plain text
+--external                           play through an external Magic Trackpad
 ```
 
 `[ to simulate a mechanical keyboard ]`
@@ -78,16 +79,17 @@ sound and timbre, and never saves or sends what you type.
 ## 04 / needs
 
 A Force Touch trackpad (built into MacBooks from 2015 on, or a Magic Trackpad 2 or newer), and macOS 12 or
-later on Apple Silicon, or macOS 13 or later on Intel. Without a Force Touch trackpad, it says so and exits.
+later. Without a Force Touch trackpad, it says so and exits.
 
 ```text
 tested on
 
 MacBook Pro (Mac17,10)         M5 Max   macOS 27.2.1   everything works
+MacBook Pro (MacBookPro15,1)   Intel    macOS 15.7.4   works, built from source
 MacBook Pro (MacBookPro18,1)   M1 Pro   macOS 15.8.3   everything works
 ```
 
-Not tested yet: Intel Macs, a Magic Trackpad, and older versions of macOS. MultitouchSupport is private, so
+Not tested yet: a Magic Trackpad, and versions of macOS older than 15. MultitouchSupport is private, so
 older systems may lack the functions it uses, and loudness differs between trackpads. If you try it on another
 Mac, open an issue with your model, your macOS version and how it sounded.
 
