@@ -7,6 +7,7 @@
 //   nospeaker                      the show: about a minute and a half, in the terminal
 //   nospeaker "any words"          say something
 //   nospeaker --sweep              a rising tone from 100 Hz to 4 kHz
+//   nospeaker --switch model-m     clacks like a mechanical keyboard while you type
 //   options                        --voice <name> (any voice from `say -v '?'`), --dark, --plain
 //
 // How it talks: macOS's own voice (`say`) speaks the line into memory. Every 10 ms, linear prediction finds
@@ -1414,6 +1415,145 @@ func startKeys() {
     th.start()
 }
 
+// MARK: - Keyboard (the trackpad clacks for your keys)
+
+/// One ingredient of a key sound: a tone that starts `at` ms after the key moves and fades over `decay` ms.
+/// `spread` moves the pitch around at random, which turns a tone into a rattle.
+struct Partial { var at = 0.0; let hz: Double; let amp: Double; let decay: Double; var spread = 0.0 }
+/// A key switch: what it sounds like going down and coming back up.
+struct KeySwitch { let name: String; let about: String; let down: [Partial]; let up: [Partial] }
+
+/// Tuned for the motor, not sampled: each one exaggerates what sets that switch apart.
+let keySwitches = [
+    KeySwitch(name: "model-f", about: "IBM Model F: a sharp buckling spring, and the spring rings after",
+              down: [Partial(hz: 2800, amp: 0.6, decay: 4, spread: 0.2), Partial(hz: 1050, amp: 0.4, decay: 9),
+                     Partial(at: 6, hz: 1480, amp: 0.45, decay: 32)],
+              up: [Partial(hz: 2300, amp: 0.4, decay: 3, spread: 0.2), Partial(at: 3, hz: 1480, amp: 0.2, decay: 20)]),
+    KeySwitch(name: "model-m", about: "IBM Model M: a buckling spring with a deep, plasticky clack",
+              down: [Partial(hz: 2100, amp: 0.5, decay: 4, spread: 0.25), Partial(at: 3, hz: 880, amp: 0.65, decay: 12),
+                     Partial(at: 3, hz: 440, amp: 0.35, decay: 14)],
+              up: [Partial(hz: 1400, amp: 0.4, decay: 4, spread: 0.25), Partial(at: 2, hz: 700, amp: 0.25, decay: 7)]),
+    KeySwitch(name: "box-navy", about: "Kailh Box Navy: a thick click bar that snaps on the way down and up",
+              down: [Partial(hz: 3500, amp: 0.7, decay: 3, spread: 0.1), Partial(hz: 1900, amp: 0.3, decay: 4),
+                     Partial(at: 9, hz: 1000, amp: 0.6, decay: 7)],
+              up: [Partial(hz: 3300, amp: 0.7, decay: 3, spread: 0.1), Partial(hz: 1800, amp: 0.3, decay: 4)]),
+    KeySwitch(name: "mx-blue", about: "Cherry MX Blue: a light, rattly tick, then the key lands",
+              down: [Partial(hz: 3700, amp: 0.45, decay: 3, spread: 0.25), Partial(at: 7, hz: 1250, amp: 0.4, decay: 6)],
+              up: [Partial(hz: 3200, amp: 0.15, decay: 2, spread: 0.3)]),
+    KeySwitch(name: "topre", about: "Topre: no click, just a soft, low thock",
+              down: [Partial(hz: 520, amp: 0.6, decay: 8), Partial(hz: 260, amp: 0.4, decay: 12)],
+              up: [Partial(hz: 620, amp: 0.25, decay: 6)]),
+]
+func switchList() -> String {
+    keySwitches.map { "  " + $0.name.padding(toLength: 10, withPad: " ", startingAt: 0) + $0.about }.joined(separator: "\n")
+}
+
+/// Plays one key sound as a single vibration made of many short tones. (Each call to the motor takes several
+/// milliseconds, so stepping through a click this short call by call would smear it.)
+func strike(_ partials: [Partial], pitch: Double, level: Double) {
+    guard let motorPointer else { return }
+    var tones: [(at: Double, ms: Double, hz: Double, amp: Double)] = []
+    for p in partials {
+        var t = 0.0
+        while t < p.decay * 2.5 {
+            let f = min(4000, max(100, p.hz * pitch * (1 + Double.random(in: -1...1) * p.spread)))
+            let ms = max(1, (max(2, p.decay / 2) * f / 1000).rounded()) * 1000 / f   // whole cycles
+            tones.append((p.at + t, ms, f, p.amp * level * exp(-t / p.decay)))
+            t += ms
+        }
+    }
+    guard let end = tones.map({ $0.at + $0.ms }).max() else { return }
+    // Never past the motor's normal maximum: the tones sounding at any moment add up to 1 at most.
+    let peak = tones.map { a in tones.reduce(0) { $1.at <= a.at && a.at < $1.at + $1.ms ? $0 + $1.amp : $0 } }.max() ?? 1
+    let scale = 1 / max(1, peak)
+    let shape: [String: Any] = [
+        "BaseWaveform": ["Type": "Gaussian", "Amplitude": 0.0, "DurationMS": end],
+        "Tones": tones.map { ["Type": "Sine", "Amplitude": $0.amp * scale, "DurationMS": $0.ms, "DelayMS": $0.at, "FrequencykHz": $0.hz / 1000] },
+    ]
+    guard let act = actuationCreate!(shape as CFDictionary, 0) else { return }
+    _ = actuationPlay!(act, motorPointer, 0, 1, 0)
+    Unmanaged<AnyObject>.fromOpaque(act).release()
+}
+
+var keySwitch = keySwitches[0]
+var keyPresses = 0
+/// Space, return, tab, delete, caps lock and the shifts: wide keys, so a lower sound.
+let wideKeys: Set<Int> = [49, 36, 48, 51, 57, 56, 60]
+/// A key moved. Each key has its own slight pitch, always the same, like a real board.
+func keyMoved(_ code: Int, down: Bool) {
+    if down { keyPresses += 1 }
+    let pitch = (wideKeys.contains(code) ? 0.8 : 1) * (1 + Double(code * 37 % 11 - 5) / 100)
+    strike(down ? keySwitch.down : keySwitch.up, pitch: pitch, level: Double.random(in: 0.85...1))
+}
+
+/// Each modifier key's own bit in an event's flags, which says whether that key is down.
+let modifierBits: [Int: UInt64] = [59: 0x1, 56: 0x2, 60: 0x4, 55: 0x8, 54: 0x10, 58: 0x20, 61: 0x40, 62: 0x2000, 63: 0x800000]
+var keyTap: CFMachPort?
+/// Listens only: it can't change or hold back a key. It looks at which key moved, plays it, and forgets it.
+let keyCallback: CGEventTapCallBack = { _, type, event, _ in
+    let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+    switch type {
+    case .keyDown:
+        if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { keyMoved(code, down: true) }   // held keys don't click again
+    case .keyUp:
+        keyMoved(code, down: false)
+    case .flagsChanged:
+        if let bit = modifierBits[code] { keyMoved(code, down: event.flags.rawValue & bit != 0) }
+        else if code == 57 { keyMoved(code, down: true) }   // caps lock only reports being pressed
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        if let keyTap { CGEvent.tapEnable(tap: keyTap, enable: true) }
+    default: break
+    }
+    return Unmanaged.passUnretained(event)
+}
+
+/// Clacks for every key you press, in any app, until Ctrl-C.
+func keyboard() {
+    let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | (1 << CGEventMask($1.rawValue)) }
+    let allowed = CGPreflightListenEventAccess() || CGRequestListenEventAccess()
+    if allowed { keyTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                                            eventsOfInterest: mask, callback: keyCallback, userInfo: nil) }
+    guard let keyTap else {
+        fail("""
+        To clack when you type, it has to know when a key moves, and macOS asks you to allow that.
+        Open System Settings > Privacy & Security > Input Monitoring, turn on the app you're running this in
+        (Terminal, for example), then quit that app, open it again and run this again.
+
+        It never saves or sends what you type. To hear a switch without allowing anything:
+        nospeaker --switch \(keySwitch.name) "hello there"
+        """, headline: "nospeaker can't hear your keys yet.")
+    }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, keyTap, 0), .commonModes)
+
+    print("\n  \(keySwitch.name)  ·  type anything, in any app. ctrl-c here stops it.")
+    print("  It only notices that a key moved. Nothing you type is saved or sent.\n")
+    // Keep what's typed in this window off the screen, and out of the shell afterwards.
+    var saved = termios()
+    let terminal = tcgetattr(STDIN_FILENO, &saved) == 0
+    if terminal { var t = saved; t.c_lflag &= ~tcflag_t(ECHO); tcsetattr(STDIN_FILENO, TCSANOW, &t) }
+    while !interrupted() { CFRunLoopRunInMode(.defaultMode, 0.1, false) }
+    CGEvent.tapEnable(tap: keyTap, enable: false)
+    if terminal { tcsetattr(STDIN_FILENO, TCSAFLUSH, &saved) }
+    let count = NumberFormatter.localizedString(from: NSNumber(value: keyPresses), number: .decimal)
+    print("\r  \(count) key\(keyPresses == 1 ? "" : "s")  ·  0 switches used\n")
+}
+
+/// Types a line by itself, so you can hear a switch without allowing anything.
+func typeOut(_ text: String) {
+    let keyCodes: [Character: Int] = [" ": 49, "a": 0, "b": 11, "c": 8, "d": 2, "e": 14, "f": 3, "g": 5, "h": 4, "i": 34, "j": 38,
+                                      "k": 40, "l": 37, "m": 46, "n": 45, "o": 31, "p": 35, "q": 12, "r": 15, "s": 1, "t": 17,
+                                      "u": 32, "v": 9, "w": 13, "x": 7, "y": 16, "z": 6]
+    for ch in text where !interrupted() {
+        let code = keyCodes[Character(ch.lowercased())] ?? 47
+        print(ch, terminator: ""); fflush(stdout)
+        keyMoved(code, down: true)
+        pause(Double.random(in: 0.06...0.09))
+        keyMoved(code, down: false)
+        pause(Double.random(in: 0.04...0.11) + (ch == " " ? 0.04 : 0))
+    }
+    print("")
+}
+
 // MARK: - The show
 
 func show(visuals: Bool) {
@@ -1533,9 +1673,14 @@ if flag("--help") || flag("-h") {
       nospeaker                         the show (space skips a part, q goes to the end)
       nospeaker "any words"             just say something
       nospeaker --sweep                 a rising tone, 100 Hz to 4 kHz
+      nospeaker --switch model-m        clack like a mechanical keyboard while you type, in any app
+      nospeaker --switch model-m "hi"   just hear that switch type a line
       --voice Daniel                    any voice from `say -v '?'`
       --dark                            white on black instead of black on white
       --plain                           no visuals
+
+    Switches:
+    \(switchList())
 
     Mute your Mac: it still talks. Put it on a table, and keep your hands off the trackpad until it asks.
     a90.com · x.com/codycollier
@@ -1543,6 +1688,13 @@ if flag("--help") || flag("-h") {
     exit(0)
 }
 
+let switchName = option("--switch", example: "model-m")
+if let switchName {
+    guard let found = keySwitches.first(where: { $0.name == switchName.lowercased() }) else {
+        usageError("There's no switch called \"\(switchName)\". The switches are:\n\(switchList())")
+    }
+    keySwitch = found
+}
 voiceName = option("--voice", example: "Daniel")
 if let v = voiceName, !voiceExists(v) {
     fail("There's no voice called \"\(v)\" on this Mac.\nList the voices you have with: say -v '?'", headline: "nospeaker can't use that voice.", code: 64)
@@ -1551,6 +1703,7 @@ applyTheme(light: !flag("--dark"))
 let plain = flag("--plain")
 let wantsSweep = flag("--sweep")
 if let unknown = args.first(where: { $0.hasPrefix("-") }) { usageError("\"\(unknown)\" isn't an option.") }
+if switchName != nil && wantsSweep { usageError("--switch and --sweep don't go together. Pick one.") }
 
 signal(SIGINT) { _ in requestEnd() }
 signal(SIGTERM) { _ in stopRequested = true }
@@ -1559,7 +1712,10 @@ atexit { restoreTerminal() }
 motor = openMotor()
 motorPointer = Unmanaged.passUnretained(motor! as AnyObject).toOpaque()
 
-if wantsSweep || !args.isEmpty {
+if switchName != nil {
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+    if args.isEmpty { keyboard() } else { typeOut(args.joined(separator: " ")) }
+} else if wantsSweep || !args.isEmpty {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
     if wantsSweep { print("sweeping 100 Hz → 4 kHz…"); sweep(seconds: 5) }
     if !args.isEmpty {
